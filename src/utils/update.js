@@ -1,17 +1,21 @@
 /**
  * 应用更新工具模块
  * 封装版本检测、忽略版本、更新弹窗、浏览器跳转等逻辑
- * 详见：docs/update-flow-design.md
+ * 详见：docs/specs/update-flow-design.md
  */
 
 import { API_BASE } from '@/config/base'
 
 // 本地存储key
 const STORAGE_KEY_IGNORED = 'wbtools_ignored_versions'
+const STORAGE_KEY_PROMPT = 'wbtools_update_prompt_state'
 
-// 待展示的更新信息与全局弹窗回调（由 update-dialog.vue 注册）
+// 连续取消达到该天数后自动忽略该版本
+const CANCEL_IGNORE_DAYS = 3
+
+// 待展示的更新信息与全局弹窗回调（由 update-dialog.vue 注册，多页面各有一份）
 let pendingVersionInfo = null
-let dialogHandler = null
+const dialogHandlers = new Set()
 
 /**
  * 获取本地版本信息
@@ -57,6 +61,78 @@ export function ignoreCurrentVersion(versionCode) {
   if (!ignored.includes(versionCode)) {
     ignored.push(versionCode)
     uni.setStorageSync(STORAGE_KEY_IGNORED, JSON.stringify(ignored))
+  }
+}
+
+function formatYMD(date) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function todayStr() {
+  return formatYMD(new Date())
+}
+
+/**
+ * 更新提示状态：{ versionCode, lastPromptDate, cancelCount, lastCancelDate }
+ */
+function getPromptState() {
+  try {
+    const raw = uni.getStorageSync(STORAGE_KEY_PROMPT)
+    return raw ? JSON.parse(raw) : null
+  } catch (e) {
+    return null
+  }
+}
+
+function setPromptState(state) {
+  uni.setStorageSync(STORAGE_KEY_PROMPT, JSON.stringify(state))
+}
+
+function clearPromptState() {
+  uni.removeStorageSync(STORAGE_KEY_PROMPT)
+}
+
+/**
+ * 用户点「取消」：累计“连续取消天数”，连续 3 日取消则忽略该版本
+ * @param {number} versionCode
+ * @returns {boolean} 是否因本次取消而忽略了该版本
+ */
+export function handleUpdateCancel(versionCode) {
+  const today = todayStr()
+  const prev = getPromptState()
+  const state = prev && prev.versionCode === versionCode
+    ? prev
+    : { versionCode, lastPromptDate: today, cancelCount: 0, lastCancelDate: '' }
+
+  // 同一天重复取消不重复累加
+  if (state.lastCancelDate !== today) {
+    const yesterday = formatYMD(new Date(Date.now() - 24 * 60 * 60 * 1000))
+    state.cancelCount = state.lastCancelDate === yesterday ? (state.cancelCount || 0) + 1 : 1
+    state.lastCancelDate = today
+  }
+
+  if (state.cancelCount >= CANCEL_IGNORE_DAYS) {
+    ignoreCurrentVersion(versionCode)
+    clearPromptState()
+    return true
+  }
+  setPromptState(state)
+  return false
+}
+
+/**
+ * 用户点了「去下载」：重置连续取消计数
+ * @param {number} versionCode
+ */
+export function handleUpdateDownload(versionCode) {
+  const state = getPromptState()
+  if (state && state.versionCode === versionCode && state.cancelCount) {
+    state.cancelCount = 0
+    state.lastCancelDate = ''
+    setPromptState(state)
   }
 }
 
@@ -155,11 +231,11 @@ export function openDownloadUrl(url) {
  * @param {(versionInfo: Object) => void} handler
  */
 export function onUpdateDialog(handler) {
-  dialogHandler = handler
+  dialogHandlers.add(handler)
   if (pendingVersionInfo) {
     const info = pendingVersionInfo
     pendingVersionInfo = null
-    handler(info)
+    dialogHandlers.forEach((h) => h(info))
   }
 }
 
@@ -167,10 +243,11 @@ export function onUpdateDialog(handler) {
  * 检查更新
  * @param {Object} [options]
  * @param {boolean} [options.silent=false] - 静默模式，已是最新时不做提示
+ * @param {boolean} [options.manual=false] - 手动检查：绕过“每日首次”和忽略版本限制
  * @returns {Promise<void>}
  */
 export async function checkUpdate(options = {}) {
-  const { silent = false } = options
+  const { silent = false, manual = false } = options
 
   try {
     const localInfo = getLocalVersion()
@@ -202,17 +279,30 @@ export async function checkUpdate(options = {}) {
     // 清理已安装版本及更早的忽略记录
     pruneIgnoredVersions(localInfo.versionCode)
 
-    // 忽略列表仅对非强制更新生效，强制更新不可被跳过
-    if (!remoteInfo.forceUpdate) {
+    // 忽略列表与“每日首次提示”仅对非强制更新生效，强制更新每次都弹
+    if (!remoteInfo.forceUpdate && !manual) {
       const ignoredVersions = getIgnoredVersions()
       if (ignoredVersions.includes(remoteInfo.versionCode)) {
         console.log('[Update] 该版本已被忽略，跳过更新提示')
         return
       }
+      const today = todayStr()
+      const state = getPromptState()
+      const sameVersion = state && state.versionCode === remoteInfo.versionCode
+      if (sameVersion && state.lastPromptDate === today) {
+        console.log('[Update] 今日已提示过，跳过更新提示')
+        return
+      }
+      setPromptState({
+        versionCode: remoteInfo.versionCode,
+        lastPromptDate: today,
+        cancelCount: sameVersion ? (state.cancelCount || 0) : 0,
+        lastCancelDate: sameVersion ? (state.lastCancelDate || '') : ''
+      })
     }
 
-    if (dialogHandler) {
-      dialogHandler(remoteInfo)
+    if (dialogHandlers.size > 0) {
+      dialogHandlers.forEach((h) => h(remoteInfo))
     } else {
       // 弹窗组件尚未挂载，先暂存，等注册后补触发
       pendingVersionInfo = remoteInfo

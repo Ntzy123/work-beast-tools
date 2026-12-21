@@ -74,14 +74,15 @@ App 端请用 **HBuilderX** 打开项目根目录，运行到手机或云打包�
 | 版本号 | `src/manifest.json` → `versionName` / `versionCode` | 发版必须递增 `versionCode`，否则更新检查判定为最新 |
 | 应用标识 | `src/manifest.json` → `appid`、`mp-weixin.appid` | 迁移到自己的账号下需替换，否则无法打包/发布 |
 
-水印二维码的加密协议、二维码参数见 [`docs/qr-code-spec.md`](docs/qr-code-spec.md)。
+水印二维码的加密协议、二维码参数见 [`docs/specs/qr-code-spec.md`](docs/specs/qr-code-spec.md)。
 
 ## 文档
 
-- `docs/qr-code-spec.md` — 水印加密协议与二维码生成参数
-- `docs/update-flow-design.md` / `docs/wbtools-version-api.md` — 版本更新设计与接口
-- `docs/get-easycheck-url-flow.md` / `docs/auto_easycheck_webserver-api.md` — 夜答登录与接口
-- `docs/person-device-status-api.md` — 人员设备状态接口
-- `docs/utils/collage.md` — 拼图工具 API
-- `docs/svg-icon-management.md` — 图标管理
+完整索引见 [`docs/README.md`](docs/README.md)。
+
+- `docs/design/` — 设计规范（配色规范）
+- `docs/specs/` — 功能与协议设计（水印二维码、版本更新、夜答登录）
+- `docs/api/` — 后端接口（版本接口、夜答接口、人员设备状态）
+- `docs/guides/` — 开发指南（图标管理）
+- `docs/utils/` — 工具模块文档（拼图）
 - `docs/roadmap.md` — 待办

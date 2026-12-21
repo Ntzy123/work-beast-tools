@@ -1,49 +1,57 @@
 <template>
 	<view class="update-overlay" v-if="visible" @click="handleBackdrop">
 		<view class="update-dialog" @click.stop>
-			<view class="update-title">版本更新</view>
-			<view class="update-body">
-				<text class="update-desc">发现新版本 {{ versionName }}</text>
-				<text v-if="updateDesc" class="update-desc">{{ updateDesc }}</text>
+			<view class="update-title-row">
+				<text class="update-title">版本更新</text>
+				<text class="update-version-pill">{{ versionLabel }}</text>
+			</view>
+			<view class="update-body" v-if="updateDesc">
+				<text class="update-desc">{{ updateDesc }}</text>
 			</view>
 
-			<!-- 非强制更新：左下跳过，右上是/否 -->
-			<view v-if="!forceUpdate" class="update-actions">
-				<view class="update-btn skip" @click="handleSkip">跳过</view>
-				<view class="update-right">
-					<view class="update-btn yes" @click="handleYes">是</view>
-					<view class="update-btn gap"></view>
-					<view class="update-btn no" @click="handleNo">否</view>
-				</view>
-			</view>
-
-			<!-- 强制更新：仅去更新 -->
-			<view v-else class="update-actions">
-				<view class="update-btn yes full" @click="handleYes">去更新</view>
+			<view class="update-actions">
+				<view class="update-btn primary" @click="handleYes">去下载</view>
+				<view class="update-btn secondary" @click="handleCancel">{{ forceUpdate ? '退出' : '取消' }}</view>
 			</view>
 		</view>
 	</view>
 </template>
 
 <script>
-import { onUpdateDialog, ignoreCurrentVersion, openDownloadUrl } from '@/utils/update'
+import { onUpdateDialog, handleUpdateCancel, handleUpdateDownload, openDownloadUrl } from '@/utils/update'
 
 export default {
 	name: 'UpdateDialog',
 	data() {
 		return {
 			visible: false,
-			versionInfo: null
+			versionInfo: null,
+			pageRoute: ''
 		}
 	},
 	computed: {
 		versionName() { return this.versionInfo ? this.versionInfo.versionName : '' },
+		versionLabel() {
+			const name = String(this.versionName || '')
+			return /^v/i.test(name) ? name : `v${name}`
+		},
 		forceUpdate() { return this.versionInfo ? !!this.versionInfo.forceUpdate : false },
-		updateDesc() { return this.versionInfo ? this.versionInfo.updateDesc : '' }
+		updateDesc() {
+			const raw = this.versionInfo && this.versionInfo.updateDesc ? String(this.versionInfo.updateDesc) : ''
+			// 折叠空行，避免接口文案里的空行把条目间距拉得过大
+			return raw.replace(/\r?\n[ \t]*(\r?\n)+/g, '\n').trim()
+		}
 	},
 	mounted() {
+		const pages = getCurrentPages()
+		const top = pages[pages.length - 1]
+		this.pageRoute = top && top.route ? top.route : ''
 		// 注册全局更新回调，App 启动检测或手动检查都会走到这里
 		onUpdateDialog((info) => {
+			// 多页面都挂载了弹窗，只在当前显示的页面弹
+			const cur = getCurrentPages()
+			const curTop = cur[cur.length - 1]
+			if (this.pageRoute && curTop && curTop.route && curTop.route !== this.pageRoute) return
 			this.versionInfo = info
 			this.visible = true
 		})
@@ -53,24 +61,49 @@ export default {
 			this.visible = false
 			this.versionInfo = null
 		},
-		// 点遮罩：强制更新不可关闭，非强制可关闭（等同"否"）
+		// 点遮罩：强制更新不可关闭；非强制等同"取消"
 		handleBackdrop() {
+			if (!this.forceUpdate) this.handleCancel()
+		},
+		// 返回键拦截入口：返回 true 表示已处理（阻止默认返回/退出）
+		handleBackPress() {
+			if (!this.visible) return false
+			if (this.forceUpdate) {
+				uni.showToast({ title: '请先完成版本更新', icon: 'none', duration: 1500 })
+				return true
+			}
+			this.handleCancel()
+			return true
+		},
+		// 去下载：强制更新时保持弹窗，避免跳浏览器后返回直接绕过
+		handleYes() {
+			handleUpdateDownload(this.versionInfo.versionCode)
+			openDownloadUrl(this.versionInfo.downloadUrl)
 			if (!this.forceUpdate) this.close()
 		},
-		// 跳过 = 忽略该版本，仅对当前版本生效
-		handleSkip() {
-			ignoreCurrentVersion(this.versionInfo.versionCode)
+		// 非强制：取消（累计连续取消天数）；强制：退出应用
+		handleCancel() {
+			if (this.forceUpdate) {
+				this.exitApp()
+				return
+			}
+			const ignored = handleUpdateCancel(this.versionInfo.versionCode)
 			this.close()
-			uni.showToast({ title: '已跳过该版本', icon: 'success', duration: 2000 })
+			if (ignored) {
+				uni.showToast({ title: '已忽略该版本', icon: 'none', duration: 2000 })
+			}
 		},
-		// 否 = 本次不更新也不忽略
-		handleNo() {
-			this.close()
-		},
-		// 是 = 立即更新
-		handleYes() {
-			openDownloadUrl(this.versionInfo.downloadUrl)
-			this.close()
+		exitApp() {
+			// #ifdef APP-PLUS
+			if (typeof plus !== 'undefined' && plus.runtime) {
+				plus.runtime.quit()
+				return
+			}
+			// #endif
+			// #ifdef H5
+			window.close()
+			// #endif
+			uni.showToast({ title: '请关闭应用后重新打开', icon: 'none', duration: 2000 })
 		}
 	}
 }
@@ -95,50 +128,68 @@ export default {
 	padding: 20px 0 0;
 	overflow: hidden;
 }
+.update-title-row {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 6px;
+	margin-bottom: 10px;
+	padding: 0 20px;
+}
 .update-title {
 	font-size: 17px;
-	font-weight: 600;
-	text-align: center;
+	font-weight: 700;
 	color: #1c1c1e;
-	margin-bottom: 12px;
+}
+.update-version-pill {
+	font-size: 11px;
+	line-height: 1;
+	padding: 4px 8px;
+	border-radius: 7px;
+	background: #f1edff;
+	color: #7c5cfc;
+	font-weight: 500;
 }
 .update-body {
-	padding: 0 20px 4px;
+	padding: 0 20px 16px;
 	box-sizing: border-box;
 }
 .update-desc {
 	display: block;
 	font-size: 13px;
-	line-height: 1.6;
+	line-height: 1.7;
 	color: #3c3c43;
 	white-space: pre-wrap;
 }
 .update-actions {
 	display: flex;
-	justify-content: space-between;
+	flex-direction: column;
 	align-items: center;
-	border-top: 1px solid #d1d1d6;
-	margin-top: 16px;
-	padding: 5px 20px 12px;
+	gap: 8px;
+	padding: 0 20px 16px;
 }
 .update-btn {
-	height: 25px;
+	width: 100%;
+	height: 34px;
+	border-radius: 6px;
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	font-size: 14px;
-	border: none;
+}
+.update-btn.primary {
+	background: #7c5cfc;
+	color: #ffffff;
+	font-weight: 600;
+}
+.update-btn.primary:active { background: #6B4FD9; }
+.update-btn.secondary {
 	background: transparent;
+	border: 1px solid #d1d1d6;
+	color: #1c1c1e;
+	font-weight: 500;
+	box-sizing: border-box;
 }
-.update-btn::after { border: none; }
-.update-btn.skip { color: #8e8e93; padding-left: 4px; }
-.update-right {
-	display: flex;
-	align-items: center;
-}
-.update-btn.yes { color: #007aff; font-weight: 600; }
-.update-btn.no { color: #1c1c1e; }
-.update-btn.gap { width: 32px; } /* 是/否之间的间距 */
-.update-btn.full { flex: 1; }
+.update-btn.secondary:active { background: #f5f5f7; }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 </style>

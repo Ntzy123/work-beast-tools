@@ -71,14 +71,19 @@
 			canvas-id="collageCanvas"
 			:style="{ position: 'fixed', left: '-9999px', top: 0, width: canvasStyle.width+'px', height: canvasStyle.height+'px' }"
 		></canvas>
+
+		<!-- 版本更新弹窗 -->
+		<update-dialog ref="updateDialog" />
 	</view>
 </template>
 
 <script>
 // ponytail: template data as plain arrays, no class/interface overhead
 import { renderCollage, saveToAlbum, loadImageInfos, calcCollageSize, TEMPLATES, TEMPLATE_NAMES, RATIOS, RATIO_MAP } from '@/utils/collage'
+import UpdateDialog from '@/components/update-dialog.vue'
 
 export default {
+	components: { UpdateDialog },
 	data() {
 		return {
 			statusBarHeight: 0,
@@ -139,6 +144,11 @@ export default {
 			}
 			this.selectedCell = null
 		},
+	},
+	onBackPress() {
+		const dialog = this.$refs.updateDialog
+		if (dialog && dialog.handleBackPress && dialog.handleBackPress()) return true
+		return false
 	},
 	onLoad() {
 		const sys = uni.getSystemInfoSync()

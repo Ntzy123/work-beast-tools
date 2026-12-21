@@ -299,7 +299,7 @@
 		</view>
 
 		<!-- 版本更新弹窗 -->
-		<update-dialog />
+		<update-dialog ref="updateDialog" />
 	</view>
 </template>
 
@@ -420,6 +420,12 @@ export default {
 			clearTimeout(this.statusTimer)
 			this.statusTimer = null
 		}
+	},
+	onBackPress() {
+		// 更新弹窗展示时拦截返回键，防止强制更新被绕过
+		const dialog = this.$refs.updateDialog
+		if (dialog && dialog.handleBackPress && dialog.handleBackPress()) return true
+		return false
 	},
 	methods: {
 		onSearchInput(e) {
@@ -606,7 +612,7 @@ export default {
 		closeSettingsModal() { this.showSettingsModal = false },
 		checkForUpdateManually() {
 			this.closeSettingsModal()
-			checkUpdate({ silent: false }).catch(err => { console.error('手动检查更新失败:', err) })
+			checkUpdate({ silent: false, manual: true }).catch(err => { console.error('手动检查更新失败:', err) })
 		},
 		handleAppClick(app) {
 			if (app.disabled) {
@@ -1402,7 +1408,7 @@ export default {
 .cancel-btn { color: #8a8a9a; background: white; }
 .cancel-btn:active { background: #f5f5f5; }
 .copy-btn { color: white; background: #7c5cfc; }
-.copy-btn:active { opacity: 0.85; }
+.copy-btn:active { background: #6B4FD9; }
 
 /* ========== Settings in Bottom Sheet ========== */
 .settings-section { margin-bottom: 24px; width: 100%; box-sizing: border-box; }

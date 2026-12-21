@@ -1,4 +1,4 @@
-﻿<template>
+<template>
 	<view class="page">
 		<!-- 状态栏占位 -->
 		<view class="status-bar" :style="{ height: statusBarHeight + 'px' }"></view>
@@ -70,24 +70,22 @@
 			<!-- 时间 -->
 			<view class="section-title">时间</view>
 			<view class="time-row">
-				<picker mode="date" :value="formData.date" @change="onDateChange">
+				<picker class="time-picker date-picker" mode="date" :value="formData.date" @change="onDateChange">
 					<view class="time-box date-box">
 						<text class="time-label">日期</text>
 						<text class="time-value">{{ formatDate(formData.date) }}</text>
 					</view>
 				</picker>
-				<picker mode="time" :value="timeValue" @change="onTimeChange">
+				<picker class="time-picker" mode="time" :value="timeValue" @change="onTimeChange">
 					<view class="time-box">
 						<text class="time-label">时间</text>
 						<text class="time-value">{{ formatTime(formData.time) }}</text>
 					</view>
 				</picker>
-				<picker mode="selector" :range="secondRange" :value="formData.time.second" @change="onSecondChange">
-					<view class="time-box small">
-						<text class="time-label">秒</text>
-						<text class="time-value">{{ String(formData.time.second).padStart(2, '0') }}</text>
-					</view>
-				</picker>
+				<view class="time-box small" @click="openSecondPicker">
+					<text class="time-label">秒</text>
+					<text class="time-value">{{ String(formData.time.second).padStart(2, '0') }}</text>
+				</view>
 			<view class="sync-btn" @click="syncTime">
 				<image src="/static/images/refresh.png" style="width:22px;height:22px;"></image>
 			</view>
@@ -148,6 +146,34 @@
 			}"
 		></canvas>
 		
+		<!-- 秒选择弹窗（滚轮循环 00-59） -->
+		<view class="second-picker-mask" v-if="showSecondPicker" @click="closeSecondPicker">
+			<view class="second-picker-panel" @click.stop>
+				<view class="second-picker-header">
+					<text class="second-picker-btn cancel" @click="closeSecondPicker">取消</text>
+					<text class="second-picker-title">秒</text>
+					<text class="second-picker-btn confirm" @click="confirmSecondPicker">确定</text>
+				</view>
+				<view class="second-picker-wheel">
+					<view class="second-picker-highlight"></view>
+					<scroll-view
+						scroll-y
+						class="second-picker-scroll"
+						:scroll-top="secondScrollTop"
+						:scroll-with-animation="false"
+						@scroll="onSecondScroll"
+					>
+						<view
+							v-for="(item, idx) in secondWheelList"
+							:key="idx"
+							class="second-picker-item"
+							:class="{ active: idx === secondActiveIndex }"
+						>{{ item }}</view>
+					</scroll-view>
+				</view>
+			</view>
+		</view>
+
 		<!-- 图片预览弹窗 -->
 		<view class="image-preview-modal" v-if="showPreview" @click="closePreview">
 			<view class="preview-container" :class="{ 'show': showPreview }">
@@ -173,6 +199,9 @@
 				</view>
 			</view>
 		</view>
+
+		<!-- 版本更新弹窗 -->
+		<update-dialog ref="updateDialog" />
 	</view>
 </template>
 
@@ -181,8 +210,13 @@ import QRCode from 'qrcode'
 import CryptoJS from 'crypto-js'
 import staffMap from '@/utils/staffMap.json'
 import piexif from 'piexifjs'
+import UpdateDialog from '@/components/update-dialog.vue'
+
+const SECOND_ITEM_H = 44
+const SECOND_PAD = 88 // 上下各留 2 行，让选中项居中
 
 export default {
+	components: { UpdateDialog },
 	data() {
 		let isH5 = false
 		// #ifdef H5
@@ -195,7 +229,8 @@ export default {
 		const currentMinute = String(now.getMinutes()).padStart(2, '0')
 		const currentSecond = now.getSeconds()
 		
-		const secondRange = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'))
+		// 00-59 重复 3 份，滚到边缘时跳回中间份，实现 59->00 循环
+		const secondWheelList = Array.from({ length: 180 }, (_, i) => String(i % 60).padStart(2, '0'))
 		const multiImageModeRange = Array.from({ length: 10 }, (_, i) => i + 1)
 		
 		return {
@@ -214,7 +249,12 @@ export default {
 				date: currentDate,
 				time: { hour: currentHour, minute: currentMinute, second: currentSecond }
 			},
-			secondRange,
+			secondWheelList,
+			showSecondPicker: false,
+			secondScrollTop: 0,
+			secondActiveIndex: 0,
+			secondCurrentTop: 0,
+			secondScrollTimer: null,
 			canvasWidth: 750,
 			canvasHeight: 1334,
 			fontReady: false,
@@ -293,6 +333,11 @@ export default {
 			app.globalData.collageSaveMsg = ''
 			uni.showToast({ title: msg, icon: 'success', duration: 2000 })
 		}
+	},
+	onBackPress() {
+		const dialog = this.$refs.updateDialog
+		if (dialog && dialog.handleBackPress && dialog.handleBackPress()) return true
+		return false
 	},
 	onReady() {
 		// #ifdef APP-PLUS
@@ -456,7 +501,39 @@ export default {
 		resetImageSelection() { this.imagePath = ''; this.imagePaths = [] },
 		onDateChange(e) { this.formData.date = e.detail.value },
 		onTimeChange(e) { const value = e.detail.value || ''; const [h, m] = value.split(':'); if (h != null && m != null) { this.formData.time.hour = String(h).padStart(2,'0'); this.formData.time.minute = String(m).padStart(2,'0') } },
-		onSecondChange(e) { this.formData.time.second = parseInt(e.detail.value) },
+		openSecondPicker() {
+			const second = Number(this.formData.time.second) || 0
+			const target = (60 + second) * SECOND_ITEM_H - SECOND_PAD
+			this.secondActiveIndex = 60 + second
+			this.secondScrollTop = target
+			this.secondCurrentTop = target
+			this.showSecondPicker = true
+			// 部分端首帧不应用初始 scroll-top，nextTick 再触发一次确保定位到当前秒
+			this.$nextTick(() => { this.secondScrollTop = target + 0.01 })
+		},
+		closeSecondPicker() {
+			if (this.secondScrollTimer) { clearTimeout(this.secondScrollTimer); this.secondScrollTimer = null }
+			this.showSecondPicker = false
+		},
+		confirmSecondPicker() {
+			const second = ((this.secondActiveIndex % 60) + 60) % 60
+			this.formData.time.second = second
+			this.closeSecondPicker()
+		},
+		onSecondScroll(e) {
+			this.secondCurrentTop = e.detail.scrollTop
+			if (this.secondScrollTimer) clearTimeout(this.secondScrollTimer)
+			// 停止滚动后吸附到最近一项；落到首/尾份时跳回中间等价位置，实现循环
+			this.secondScrollTimer = setTimeout(() => {
+				const raw = Math.round((this.secondCurrentTop + SECOND_PAD) / SECOND_ITEM_H)
+				this.secondActiveIndex = raw
+				if (raw < 60 || raw >= 120) {
+					const target = (60 + ((raw % 60) + 60) % 60) * SECOND_ITEM_H - SECOND_PAD
+					this.secondScrollTop = target
+					this.secondCurrentTop = target
+				}
+			}, 120)
+		},
 		syncTime() { const now = new Date(); this.formData.date = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`; this.formData.time = { hour: String(now.getHours()).padStart(2,'0'), minute: String(now.getMinutes()).padStart(2,'0'), second: now.getSeconds() }; uni.showToast({ title: '已同步当前时间', icon: 'success', duration: 1500 }) },
 		onMultiImageModeChange(e) { this.multiImageMode = parseInt(e.detail.value) + 1 },
 		formatDate(date) { if (!date) return ''; const d = new Date(date); const weekdays = ['周日','周一','周二','周三','周四','周五','周六']; return `${date} ${weekdays[d.getDay()]}` },
@@ -1132,23 +1209,37 @@ $shadow: 0 1px 8px rgba(0,0,0,0.04);
 /* ===== Time Row ===== */
 .time-row {
 	display: flex;
-	gap: 10px;
+	align-items: stretch;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
 	margin-bottom: 16px;
 }
 
 .time-box {
-	flex: 1;
+	flex: none;
+	min-width: 0;
+	box-sizing: border-box;
 	background: $card;
 	border-radius: $radius;
-	padding: 12px 14px;
+	padding: 12px 12px;
 	border: 1px solid $border;
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
 	min-height: 56px;
 }
-.time-box.date-box { flex: 1.6; }
-.time-box.small { flex: 0 0 64px; text-align: center; }
+.time-picker { flex: none; min-width: 0; display: flex; }
+.time-picker .time-box { flex: none; }
+.time-box.date-box .time-value { font-size: 14px; }
+.time-box.small { flex: none; text-align: center; }
+/* 窄屏收紧，保证内容完整不出现省略号、同步按钮不被挤出 */
+@media (max-width: 360px) {
+	.time-row { gap: 6px; }
+	.time-box { padding: 12px 9px; }
+	.time-box.date-box .time-value { font-size: 13px; }
+	.sync-btn { width: 40px; }
+}
 .time-box:active { background: #f2effe; border-color: $accent; }
 .time-box .time-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -1167,7 +1258,7 @@ $shadow: 0 1px 8px rgba(0,0,0,0.04);
 }
 
 .sync-btn {
-	width: 56px;
+	width: 44px;
 	flex-shrink: 0;
 	display: flex; align-items: center; justify-content: center;
 	background: $card;
@@ -1241,6 +1332,62 @@ $shadow: 0 1px 8px rgba(0,0,0,0.04);
 	width: 100%;
 	border-radius: $radius;
 	cursor: pointer;
+}
+
+/* ===== Second Picker Popup ===== */
+.second-picker-mask {
+	position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+	background: rgba(0,0,0,0.45);
+	z-index: 9998;
+	display: flex; align-items: flex-end;
+	animation: fadeIn 0.2s ease;
+}
+.second-picker-panel {
+	width: 100%;
+	background: $card;
+	border-radius: 16px 16px 0 0;
+	padding-bottom: 16px;
+}
+.second-picker-header {
+	display: flex; align-items: center; justify-content: space-between;
+	padding: 14px 16px;
+	border-bottom: 1px solid $border;
+}
+.second-picker-title {
+	font-size: 15px; font-weight: 600; color: $text;
+}
+.second-picker-btn {
+	font-size: 15px;
+	padding: 2px 4px;
+}
+.second-picker-btn.cancel { color: $text-secondary; }
+.second-picker-btn.confirm { color: $accent; font-weight: 600; }
+.second-picker-wheel {
+	position: relative;
+	height: 220px;
+	overflow: hidden;
+}
+.second-picker-highlight {
+	position: absolute; left: 0; right: 0; top: 88px; height: 44px;
+	background: rgba(124, 92, 252, 0.08);
+	border-top: 1px solid $border;
+	border-bottom: 1px solid $border;
+	pointer-events: none;
+	z-index: 1;
+}
+.second-picker-scroll {
+	height: 220px;
+}
+.second-picker-item {
+	height: 44px;
+	line-height: 44px;
+	text-align: center;
+	font-size: 17px;
+	color: $text-muted;
+}
+.second-picker-item.active {
+	color: $text;
+	font-weight: 600;
 }
 
 /* ===== Preview Modal ===== */
